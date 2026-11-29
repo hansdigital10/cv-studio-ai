@@ -38,32 +38,31 @@ export async function getAIConfig(): Promise<AIConfig> {
   };
 }
 
-const AI_TIMEOUT_MS = 60_000;
+const AI_TIMEOUT_MS = 45_000;
 const AI_MAX_OUTPUT_TOKENS = 8192;
 
-function withTimeout<T>(promise: Promise<T>, ms = AI_TIMEOUT_MS): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`AI request timed out after ${Math.round(ms / 1000)}s`));
-    }, ms);
-    promise.then(
-      (val) => {
-        clearTimeout(timer);
-        resolve(val);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      }
-    );
-  });
-}
-
-async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
+async function withRetry<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+  maxAttempts = 2
+): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort(new Error(`AI request timed out after ${Math.round(AI_TIMEOUT_MS / 1000)}s`));
+    }, AI_TIMEOUT_MS);
+
     try {
-      return await withTimeout(fn(), AI_TIMEOUT_MS);
+      return await Promise.race([
+        fn(controller.signal),
+        new Promise<never>((_, reject) => {
+          controller.signal.addEventListener(
+            "abort",
+            () => reject(controller.signal.reason ?? new Error("AI request aborted")),
+            { once: true }
+          );
+        }),
+      ]);
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
@@ -71,10 +70,13 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
         msg.includes("503") ||
         msg.includes("429") ||
         msg.includes("UNAVAILABLE") ||
-        msg.includes("timed out");
+        msg.includes("timed out") ||
+        msg.includes("aborted");
       if (!isTransient || attempt === maxAttempts) break;
-      const backoffMs = 1000 * Math.pow(2, attempt - 1); // 1s, 2s, 4s
+      const backoffMs = 1000 * Math.pow(2, attempt - 1); // 1s, 2s
       await new Promise((r) => setTimeout(r, backoffMs));
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw lastError;
@@ -117,7 +119,7 @@ export async function callAIStructuredJSON<T>(params: {
     if (config.provider === "gemini" && config.geminiApiKey) {
       modelUsed = config.geminiModel;
       const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
-      const response = await withRetry(() =>
+      const response = await withRetry((signal) =>
         ai.models.generateContent({
           model: config.geminiModel,
           contents: `${params.systemPrompt}\n\n${params.userPrompt}`,
@@ -125,6 +127,7 @@ export async function callAIStructuredJSON<T>(params: {
             responseMimeType: "application/json",
             temperature: 0.35,
             maxOutputTokens: AI_MAX_OUTPUT_TOKENS,
+            abortSignal: signal,
           },
         })
       );
@@ -132,17 +135,20 @@ export async function callAIStructuredJSON<T>(params: {
     } else if (config.provider === "openai" && config.openaiApiKey) {
       modelUsed = config.openaiModel;
       const client = new OpenAI({ apiKey: config.openaiApiKey });
-      const completion = await withRetry(() =>
-        client.chat.completions.create({
-          model: config.openaiModel,
-          response_format: { type: "json_object" },
-          temperature: 0.35,
-          max_tokens: AI_MAX_OUTPUT_TOKENS,
-          messages: [
-            { role: "system", content: params.systemPrompt },
-            { role: "user", content: params.userPrompt },
-          ],
-        })
+      const completion = await withRetry((signal) =>
+        client.chat.completions.create(
+          {
+            model: config.openaiModel,
+            response_format: { type: "json_object" },
+            temperature: 0.35,
+            max_tokens: AI_MAX_OUTPUT_TOKENS,
+            messages: [
+              { role: "system", content: params.systemPrompt },
+              { role: "user", content: params.userPrompt },
+            ],
+          },
+          { signal }
+        )
       );
       rawText = completion.choices[0]?.message?.content || "";
     }

@@ -235,14 +235,40 @@ Candidate Raw Data:\n${JSON.stringify(rawInputPayload)}`;
 
     const parsedAI = CVDataSchema.safeParse(aiResponse.data);
     let validationFallbackReason: string | undefined = aiResponse.fallbackReason;
+    let usedFallback = aiResponse.isDemo;
     let validatedData: CVData;
+
+    const hasMeaningfulContent = (cv: CVData): { ok: boolean; reason?: string } => {
+      if (!cv.personal.fullName.trim()) {
+        return { ok: false, reason: "AI output missing candidate fullName" };
+      }
+      if (rawInputPayload.workExperiences.length > 0 && cv.workExperience.length === 0) {
+        return { ok: false, reason: "AI output dropped all workExperience entries" };
+      }
+      const hasAnyBullet = cv.workExperience.some((w) =>
+        w.bullets.some((b) => b.trim().length > 0)
+      );
+      if (!cv.summary.trim() && !hasAnyBullet) {
+        return { ok: false, reason: "AI output has empty summary and no experience bullets" };
+      }
+      return { ok: true };
+    };
+
     if (!parsedAI.success) {
       validationFallbackReason = `AI output failed CVData validation (${parsedAI.error.issues
         .map((i) => `${i.path.join(".")}: ${i.message}`)
         .join("; ")}); used local fallback.`;
       validatedData = buildFallbackCV();
+      usedFallback = true;
     } else {
-      validatedData = parsedAI.data;
+      const meaningful = hasMeaningfulContent(parsedAI.data);
+      if (!meaningful.ok) {
+        validationFallbackReason = `${meaningful.reason}; used local fallback.`;
+        validatedData = buildFallbackCV();
+        usedFallback = true;
+      } else {
+        validatedData = parsedAI.data;
+      }
     }
 
     // Preserve photoUrl & exact contact links from DB so AI never drops them
@@ -349,8 +375,8 @@ Candidate Raw Data:\n${JSON.stringify(rawInputPayload)}`;
       nlQuality,
       atsAnalysis,
       qualityGate,
-      isDemo: aiResponse.isDemo || !parsedAI.success,
-      provider: !parsedAI.success ? "demo" : aiResponse.provider,
+      isDemo: usedFallback,
+      provider: usedFallback ? "demo" : aiResponse.provider,
       fallbackReason: validationFallbackReason || null,
     });
   } catch (error) {

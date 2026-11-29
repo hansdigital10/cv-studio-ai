@@ -261,7 +261,7 @@ export async function PUT(
           });
         }
       }
-    });
+    }, { timeout: 15000, maxWait: 10000 });
 
     const updated = await prisma.customer.findUnique({
       where: { id },

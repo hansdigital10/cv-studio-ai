@@ -41,56 +41,68 @@ function resolveBrowserExecutable(): string {
   );
 }
 
-let sharedBrowser: Browser | null = null;
-let launchingBrowser: Promise<Browser> | null = null;
-let cleanupRegistered = false;
+const globalForPdf = globalThis as unknown as {
+  sharedPdfBrowser?: Browser | null;
+  launchingPdfBrowser?: Promise<Browser> | null;
+  pdfCleanupRegistered?: boolean;
+};
 
 async function closeSharedBrowser() {
-  if (sharedBrowser) {
-    const b = sharedBrowser;
-    sharedBrowser = null;
-    await b.close().catch(() => {});
+  const b = globalForPdf.sharedPdfBrowser;
+  globalForPdf.sharedPdfBrowser = null;
+  if (b) {
+    await Promise.race([
+      b.close().catch(() => {}),
+      new Promise((r) => setTimeout(r, 1500)),
+    ]);
   }
 }
 
 function registerProcessCleanup() {
-  if (cleanupRegistered) return;
-  cleanupRegistered = true;
-  process.once("SIGINT", () => void closeSharedBrowser());
-  process.once("SIGTERM", () => void closeSharedBrowser());
+  if (globalForPdf.pdfCleanupRegistered) return;
+  globalForPdf.pdfCleanupRegistered = true;
+
+  const handleSignal = (code: number) => {
+    void closeSharedBrowser().finally(() => {
+      process.exit(code);
+    });
+  };
+
+  process.once("SIGINT", () => handleSignal(130));
+  process.once("SIGTERM", () => handleSignal(143));
   process.once("beforeExit", () => void closeSharedBrowser());
 }
 
 async function getSharedBrowser(): Promise<Browser> {
-  if (sharedBrowser && sharedBrowser.connected) {
-    return sharedBrowser;
+  if (globalForPdf.sharedPdfBrowser && globalForPdf.sharedPdfBrowser.connected) {
+    return globalForPdf.sharedPdfBrowser;
   }
-  if (launchingBrowser) {
-    return launchingBrowser;
+  if (globalForPdf.launchingPdfBrowser) {
+    return globalForPdf.launchingPdfBrowser;
   }
 
   registerProcessCleanup();
   const executablePath = resolveBrowserExecutable();
-  launchingBrowser = puppeteer
+  globalForPdf.launchingPdfBrowser = puppeteer
     .launch({
       executablePath,
       headless: true,
       args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
     })
     .then((browser) => {
-      sharedBrowser = browser;
+      globalForPdf.sharedPdfBrowser = browser;
       browser.on("disconnected", () => {
-        if (sharedBrowser === browser) {
-          sharedBrowser = null;
+        if (globalForPdf.sharedPdfBrowser === browser) {
+          globalForPdf.sharedPdfBrowser = null;
         }
       });
       return browser;
     })
     .finally(() => {
-      launchingBrowser = null;
+      globalForPdf.launchingPdfBrowser = null;
     });
 
-  return launchingBrowser;
+  return globalForPdf.launchingPdfBrowser;
 }
 
 async function resolvePhotoDataUri(photoUrl?: string): Promise<string | undefined> {

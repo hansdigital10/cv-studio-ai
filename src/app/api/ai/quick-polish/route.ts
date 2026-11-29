@@ -158,14 +158,47 @@ Return ONLY valid JSON matching this CVData shape:
 
     const parsedAI = CVDataSchema.safeParse(aiRes.data);
     let validationFallbackReason: string | undefined = aiRes.fallbackReason;
+    let usedFallback = aiRes.isDemo;
     let polishedCV: CVData;
+
+    const hasMeaningfulContent = (cv: CVData): { ok: boolean; reason?: string } => {
+      if (
+        !cv.personal.fullName.trim() &&
+        cv.workExperience.length === 0 &&
+        cv.education.length === 0
+      ) {
+        return {
+          ok: false,
+          reason: "AI output missing fullName, workExperience, and education",
+        };
+      }
+      const hasAnyBullet = cv.workExperience.some((w) =>
+        w.bullets.some((b) => b.trim().length > 0)
+      );
+      if (!cv.summary.trim() && !hasAnyBullet) {
+        return {
+          ok: false,
+          reason: "AI output has empty summary and no experience bullets",
+        };
+      }
+      return { ok: true };
+    };
+
     if (!parsedAI.success) {
       validationFallbackReason = `AI output failed CVData validation (${parsedAI.error.issues
         .map((i) => `${i.path.join(".")}: ${i.message}`)
         .join("; ")}); used local fallback.`;
       polishedCV = fallbackCV();
+      usedFallback = true;
     } else {
-      polishedCV = parsedAI.data;
+      const meaningful = hasMeaningfulContent(parsedAI.data);
+      if (!meaningful.ok) {
+        validationFallbackReason = `${meaningful.reason}; used local fallback.`;
+        polishedCV = fallbackCV();
+        usedFallback = true;
+      } else {
+        polishedCV = parsedAI.data;
+      }
     }
     const candidateName = polishedCV.personal?.fullName?.trim() || "New Candidate";
     const targetPos = targetPositionInput || polishedCV.personal?.headline || "";
@@ -340,13 +373,13 @@ Return ONLY valid JSON matching this CVData shape:
       });
 
       return { customer: createdCustomer, generatedCv: createdCv };
-    });
+    }, { timeout: 15000, maxWait: 10000 });
 
     return NextResponse.json({
       customerId: customer.id,
       cvId: generatedCv.id,
-      provider: !parsedAI.success ? "demo" : aiRes.provider,
-      isDemo: aiRes.isDemo || !parsedAI.success,
+      provider: usedFallback ? "demo" : aiRes.provider,
+      isDemo: usedFallback,
       fallbackReason: validationFallbackReason || null,
       warning: warning || null,
       nlQuality,
