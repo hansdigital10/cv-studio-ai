@@ -1,0 +1,381 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  role      String   @default("ADMIN")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+model Customer {
+  id                String   @id @default(cuid())
+  customerCode      String   @unique
+  fullName          String
+  whatsappNumber    String?
+  email             String?
+  city              String?
+  targetPosition    String?
+  targetIndustry    String?
+  preferredLanguage String   @default("en") // "en" | "id"
+  orderDate         DateTime @default(now())
+  orderStatus       String   @default("New Order")
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  orders            Order[]
+  profile           CustomerProfile?
+  workExperiences   WorkExperience[]
+  educations        Education[]
+  certifications    Certification[]
+  skills            Skill[]
+  languages         Language[]
+  projects          Project[]
+  uploadedDocuments UploadedDocument[]
+  jobDescriptions   JobDescription[]
+  generatedCvs      GeneratedCV[]
+  aiGenerationLogs  AIGenerationLog[]
+
+  @@index([fullName])
+  @@index([orderStatus])
+  @@map("customers")
+}
+
+model Order {
+  id             String   @id @default(cuid())
+  customerId     String
+  orderNumber    String   @unique
+  status         String   @default("New Order")
+  targetPosition String?
+  targetIndustry String?
+  language       String   @default("en")
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  generatedCvs GeneratedCV[]
+
+  @@index([customerId])
+  @@index([status])
+  @@map("orders")
+}
+
+model CustomerProfile {
+  id                     String   @id @default(cuid())
+  customerId             String   @unique
+  fullName               String
+  headline               String?
+  phone                  String?
+  email                  String?
+  city                   String?
+  country                String?
+  linkedinUrl            String?
+  portfolioUrl           String?
+  photoUrl               String?
+  targetPosition         String?
+  targetIndustry         String?
+  careerLevel            String?  // Entry-Level, Junior, Mid-Level, Senior, Executive
+  preferredLanguage      String   @default("en")
+  preferredTemplate      String   @default("reference")
+  writingStyle           String   @default("Natural Professional")
+  existingSummary        String?
+  careerBackground       String?
+  mainStrengths          String?
+  organizationExperience String?
+  awards                 String?
+  volunteerExperience    String?
+  otherInfo              String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@map("customer_profiles")
+}
+
+model WorkExperience {
+  id               String   @id @default(cuid())
+  customerId       String
+  companyName      String
+  jobTitle         String
+  employmentType   String?  // Full-time, Contract, Intern, Part-time, Freelance
+  startDate        String
+  endDate          String?
+  isCurrent        Boolean  @default(false)
+  responsibilities String   // JSON array of strings or newline-separated
+  achievements     String?
+  toolsUsed        String?
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("work_experiences")
+}
+
+model Education {
+  id               String   @id @default(cuid())
+  customerId       String
+  institution      String
+  degree           String?
+  major            String?
+  startDate        String?
+  graduationDate   String?
+  gpa              String?
+  academicProjects String?  // JSON array of { title, bullets[] }
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("education")
+}
+
+model Certification {
+  id                  String   @id @default(cuid())
+  customerId          String
+  name                String
+  issuingOrganization String?
+  issueDate           String?
+  description         String?
+  sortOrder           Int      @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("certifications")
+}
+
+model Skill {
+  id         String   @id @default(cuid())
+  customerId String
+  category   String   // e.g. "Marketing & Communication", "Soft Skills", "Creative & Technical", "Business & Administration", or "Technical"
+  name       String
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("skills")
+}
+
+model Language {
+  id          String   @id @default(cuid())
+  customerId  String
+  name        String
+  proficiency String   // e.g. Native, Professional Working Proficiency, Fluent, Intermediate
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("languages")
+}
+
+model Project {
+  id           String   @id @default(cuid())
+  customerId   String
+  name         String
+  description  String?
+  role         String?
+  achievements String?
+  projectUrl   String?
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("projects")
+}
+
+model UploadedDocument {
+  id              String   @id @default(cuid())
+  customerId      String
+  fileName        String
+  fileType        String   // pdf, docx, image, other
+  filePath        String
+  fileSize        Int      @default(0)
+  extractedText   String?
+  extractedJson   String?  // Structured JSON extracted by AI
+  validationNotes String?  // Missing/duplicate/date/conflict warnings JSON
+  status          String   @default("uploaded") // uploaded, extracted, reviewed
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("uploaded_documents")
+}
+
+model JobDescription {
+  id              String   @id @default(cuid())
+  customerId      String
+  title           String
+  company         String?
+  descriptionText String
+  analysisJson    String?  // Required qualifications, skills, keywords, match report
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  generatedCvs GeneratedCV[]
+
+  @@index([customerId])
+  @@map("job_descriptions")
+}
+
+model Template {
+  id          String   @id @default(cuid())
+  slug        String   @unique // "reference", "ats-single", "modern-corporate"
+  name        String
+  description String?
+  configJson  String   // Default customization settings
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  generatedCvs GeneratedCV[]
+
+  @@map("templates")
+}
+
+model GeneratedCV {
+  id               String   @id @default(cuid())
+  customerId       String
+  orderId          String?
+  templateId       String?
+  jobDescriptionId String?
+  title            String
+  templateSlug     String   @default("reference")
+  language         String   @default("en")
+  writingStyle     String   @default("Natural Professional")
+  targetPosition   String?
+  status           String   @default("Draft") // Draft, Needs Review, Approved, Completed
+  currentVersion   Int      @default(1)
+  cvDataJson       String   // Full structured CV data JSON
+  templateConfig   String?  // Font, size, margins, accent color, photo visibility, section order
+  qualityGateJson  String?  // Final CV quality gate validation results
+  approvedAt       DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  customer       Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  order          Order?          @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  template       Template?       @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  jobDescription JobDescription? @relation(fields: [jobDescriptionId], references: [id], onDelete: SetNull)
+  versions       CVVersion[]
+  atsAnalyses    ATSAnalysis[]
+  revisions      RevisionHistory[]
+
+  @@index([customerId])
+  @@index([status])
+  @@map("generated_cvs")
+}
+
+model CVVersion {
+  id             String   @id @default(cuid())
+  generatedCvId  String
+  versionNumber  Int
+  templateSlug   String
+  language       String
+  targetPosition String?
+  cvDataJson     String
+  templateConfig String?
+  pdfPath        String?
+  docxPath       String?
+  revisionNotes  String?
+  isApproved     Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  generatedCv GeneratedCV @relation(fields: [generatedCvId], references: [id], onDelete: Cascade)
+
+  @@index([generatedCvId])
+  @@map("cv_versions")
+}
+
+model ATSAnalysis {
+  id               String   @id @default(cuid())
+  generatedCvId    String?
+  customerId       String?
+  sourceType       String   @default("generated") // generated, uploaded, jd-match
+  overallScore     Int
+  categoriesJson   String   // 10 category scores + explanations
+  issuesJson       String   // Detected issues & missing info
+  recommendations  String   // JSON array of recommendations
+  explanation      String
+  createdAt        DateTime @default(now())
+
+  generatedCv GeneratedCV? @relation(fields: [generatedCvId], references: [id], onDelete: Cascade)
+
+  @@index([generatedCvId])
+  @@map("ats_analyses")
+}
+
+model AIGenerationLog {
+  id          String   @id @default(cuid())
+  customerId  String?
+  provider    String   // openai, gemini, demo
+  model       String
+  action      String   // extract, generate_cv, optimize_experience, match_jd, ats_check, quality_check
+  inputTokens Int      @default(0)
+  outputTokens Int     @default(0)
+  status      String   @default("success") // success, error
+  errorMessage String?
+  durationMs  Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([customerId])
+  @@map("ai_generation_logs")
+}
+
+model RevisionHistory {
+  id            String   @id @default(cuid())
+  generatedCvId String
+  versionNumber Int
+  changedBy     String   @default("Admin")
+  changeSummary String
+  diffJson      String?
+  createdAt     DateTime @default(now())
+
+  generatedCv GeneratedCV @relation(fields: [generatedCvId], references: [id], onDelete: Cascade)
+
+  @@index([generatedCvId])
+  @@map("revision_history")
+}
+
+model ApplicationSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  isSecret  Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+
+  @@map("application_settings")
+}
