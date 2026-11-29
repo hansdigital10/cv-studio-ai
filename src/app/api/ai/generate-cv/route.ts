@@ -10,6 +10,7 @@ import { analyzeCVForATS } from "@/lib/ai/ats-engine";
 import { runFinalQualityGate } from "@/lib/ai/quality-gate";
 import {
   CVData,
+  CVDataSchema,
   DEFAULT_TEMPLATE_CONFIG,
   TemplateSlug,
   WritingStyle,
@@ -111,9 +112,21 @@ export async function POST(req: NextRequest) {
         issueDate: c.issueDate || "",
         description: c.description || "",
       })),
-      skills: customer.skills,
-      languages: customer.languages,
-      projects: customer.projects,
+      skills: customer.skills.map((s) => ({
+        category: s.category,
+        name: s.name,
+      })),
+      languages: customer.languages.map((l) => ({
+        name: l.name,
+        proficiency: l.proficiency,
+      })),
+      projects: customer.projects.map((p) => ({
+        name: p.name,
+        role: p.role || "",
+        description: p.description || "",
+        achievements: p.achievements || "",
+        projectUrl: p.projectUrl || "",
+      })),
     };
 
     const buildFallbackCV = (): CVData => {
@@ -210,7 +223,7 @@ Return ONLY valid JSON matching this CVData shape:
 Target Position: ${targetPosition}
 Target Industry: ${targetIndustry}
 ${jobDescriptionText ? `Target Job Description (use ONLY keywords/skills truthfully supported by candidate data):\n${jobDescriptionText}\n` : ""}
-Candidate Raw Data:\n${JSON.stringify(rawInputPayload, null, 2)}`;
+Candidate Raw Data:\n${JSON.stringify(rawInputPayload)}`;
 
     const aiResponse = await callAIStructuredJSON<CVData>({
       customerId,
@@ -220,17 +233,29 @@ Candidate Raw Data:\n${JSON.stringify(rawInputPayload, null, 2)}`;
       fallback: buildFallbackCV,
     });
 
+    const parsedAI = CVDataSchema.safeParse(aiResponse.data);
+    let validationFallbackReason: string | undefined = aiResponse.fallbackReason;
+    let validatedData: CVData;
+    if (!parsedAI.success) {
+      validationFallbackReason = `AI output failed CVData validation (${parsedAI.error.issues
+        .map((i) => `${i.path.join(".")}: ${i.message}`)
+        .join("; ")}); used local fallback.`;
+      validatedData = buildFallbackCV();
+    } else {
+      validatedData = parsedAI.data;
+    }
+
     // Preserve photoUrl & exact contact links from DB so AI never drops them
     const generatedCV: CVData = {
-      ...aiResponse.data,
+      ...validatedData,
       personal: {
-        ...aiResponse.data.personal,
-        fullName: aiResponse.data.personal?.fullName || rawInputPayload.personal.fullName,
-        phone: rawInputPayload.personal.phone || aiResponse.data.personal?.phone || "",
-        email: rawInputPayload.personal.email || aiResponse.data.personal?.email || "",
-        linkedinUrl: rawInputPayload.personal.linkedinUrl || aiResponse.data.personal?.linkedinUrl || "",
-        portfolioUrl: rawInputPayload.personal.portfolioUrl || aiResponse.data.personal?.portfolioUrl || "",
-        photoUrl: rawInputPayload.personal.photoUrl || aiResponse.data.personal?.photoUrl || "",
+        ...validatedData.personal,
+        fullName: validatedData.personal?.fullName || rawInputPayload.personal.fullName,
+        phone: rawInputPayload.personal.phone || validatedData.personal?.phone || "",
+        email: rawInputPayload.personal.email || validatedData.personal?.email || "",
+        linkedinUrl: rawInputPayload.personal.linkedinUrl || validatedData.personal?.linkedinUrl || "",
+        portfolioUrl: rawInputPayload.personal.portfolioUrl || validatedData.personal?.portfolioUrl || "",
+        photoUrl: rawInputPayload.personal.photoUrl || validatedData.personal?.photoUrl || "",
       },
     };
 
@@ -324,8 +349,9 @@ Candidate Raw Data:\n${JSON.stringify(rawInputPayload, null, 2)}`;
       nlQuality,
       atsAnalysis,
       qualityGate,
-      isDemo: aiResponse.isDemo,
-      provider: aiResponse.provider,
+      isDemo: aiResponse.isDemo || !parsedAI.success,
+      provider: !parsedAI.success ? "demo" : aiResponse.provider,
+      fallbackReason: validationFallbackReason || null,
     });
   } catch (error) {
     console.error("POST /api/ai/generate-cv error:", error);

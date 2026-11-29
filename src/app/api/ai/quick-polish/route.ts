@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "fs/promises";
 import path from "path";
 import { prisma } from "@/lib/prisma";
 import { ensureDatabaseSeeded } from "@/lib/seed";
+import { generateNextCustomerCode } from "@/lib/customers/code";
 import { extractTextFromFile } from "@/lib/documents/parser";
 import { callAIStructuredJSON } from "@/lib/ai/provider";
 import {
@@ -14,6 +15,7 @@ import { analyzeCVForATS } from "@/lib/ai/ats-engine";
 import { runFinalQualityGate } from "@/lib/ai/quality-gate";
 import {
   CVData,
+  CVDataSchema,
   DEFAULT_TEMPLATE_CONFIG,
   TemplateSlug,
   WritingStyle,
@@ -91,10 +93,10 @@ export async function POST(req: NextRequest) {
           bullets.length > 0
             ? [
                 {
-                  companyName: "Extracted Experience (Verify Company)",
-                  jobTitle: targetPositionInput || "Professional Role",
-                  startDate: "Start",
-                  endDate: "End",
+                  companyName: "",
+                  jobTitle: targetPositionInput || "",
+                  startDate: "",
+                  endDate: "",
                   bullets,
                 },
               ]
@@ -154,128 +156,19 @@ Return ONLY valid JSON matching this CVData shape:
       fallback: fallbackCV,
     });
 
-    const polishedCV = aiRes.data;
+    const parsedAI = CVDataSchema.safeParse(aiRes.data);
+    let validationFallbackReason: string | undefined = aiRes.fallbackReason;
+    let polishedCV: CVData;
+    if (!parsedAI.success) {
+      validationFallbackReason = `AI output failed CVData validation (${parsedAI.error.issues
+        .map((i) => `${i.path.join(".")}: ${i.message}`)
+        .join("; ")}); used local fallback.`;
+      polishedCV = fallbackCV();
+    } else {
+      polishedCV = parsedAI.data;
+    }
     const candidateName = polishedCV.personal?.fullName?.trim() || "New Candidate";
     const targetPos = targetPositionInput || polishedCV.personal?.headline || "";
-
-    const count = await prisma.customer.count();
-    const customerCode = `CUS-${String(count + 1).padStart(4, "0")}`;
-    const orderNumber = `ORD-${Date.now().toString().slice(-6)}`;
-
-    const customer = await prisma.customer.create({
-      data: {
-        customerCode,
-        fullName: candidateName,
-        whatsappNumber: polishedCV.personal?.phone || "",
-        email: polishedCV.personal?.email || "",
-        city: polishedCV.personal?.city || "",
-        targetPosition: targetPos,
-        preferredLanguage: language,
-        orderStatus: "AI Generated",
-        orders: {
-          create: {
-            orderNumber,
-            status: "AI Generated",
-            targetPosition: targetPos,
-            language,
-            notes: `Quick-polished from ${file.name}`,
-          },
-        },
-        profile: {
-          create: {
-            fullName: candidateName,
-            headline: polishedCV.personal?.headline || "",
-            phone: polishedCV.personal?.phone || "",
-            email: polishedCV.personal?.email || "",
-            city: polishedCV.personal?.city || "",
-            linkedinUrl: polishedCV.personal?.linkedinUrl || "",
-            portfolioUrl: polishedCV.personal?.portfolioUrl || "",
-            targetPosition: targetPos,
-            preferredLanguage: language,
-            preferredTemplate: templateSlug,
-            writingStyle,
-            existingSummary: polishedCV.summary || "",
-          },
-        },
-        uploadedDocuments: {
-          create: {
-            fileName: file.name,
-            fileType,
-            filePath,
-            fileSize: buffer.length,
-            extractedText: text,
-            status: "extracted",
-          },
-        },
-      },
-      include: { orders: true },
-    });
-
-    // Persist work experiences, education, certs, skills, languages
-    if (polishedCV.workExperience?.length) {
-      await prisma.workExperience.createMany({
-        data: polishedCV.workExperience.map((w, idx) => ({
-          customerId: customer.id,
-          companyName: w.companyName || "",
-          jobTitle: w.jobTitle || "",
-          employmentType: w.employmentType || "",
-          startDate: w.startDate || "",
-          endDate: w.endDate || "",
-          responsibilities: JSON.stringify(w.bullets || []),
-          sortOrder: idx,
-        })),
-      });
-    }
-    if (polishedCV.education?.length) {
-      await prisma.education.createMany({
-        data: polishedCV.education.map((e, idx) => ({
-          customerId: customer.id,
-          institution: e.institution || "",
-          degree: e.degree || "",
-          major: e.major || "",
-          startDate: e.startDate || "",
-          graduationDate: e.graduationDate || "",
-          gpa: e.gpa || "",
-          sortOrder: idx,
-        })),
-      });
-    }
-    if (polishedCV.certifications?.length) {
-      await prisma.certification.createMany({
-        data: polishedCV.certifications.map((c, idx) => ({
-          customerId: customer.id,
-          name: c.name || "",
-          issuingOrganization: c.issuingOrganization || "",
-          issueDate: c.issueDate || "",
-          sortOrder: idx,
-        })),
-      });
-    }
-    if (polishedCV.skillCategories?.length) {
-      const flatSkills = polishedCV.skillCategories.flatMap((cat) =>
-        (cat.items || []).map((name) => ({ category: cat.category || "Core Skills", name }))
-      );
-      if (flatSkills.length > 0) {
-        await prisma.skill.createMany({
-          data: flatSkills.map((s, idx) => ({
-            customerId: customer.id,
-            category: s.category,
-            name: s.name,
-            sortOrder: idx,
-          })),
-        });
-      }
-    }
-    if (polishedCV.languages?.length) {
-      await prisma.language.createMany({
-        data: polishedCV.languages.map((l, idx) => ({
-          customerId: customer.id,
-          name: l.name,
-          proficiency: l.proficiency,
-          sortOrder: idx,
-        })),
-      });
-    }
 
     const templateConfig = {
       ...DEFAULT_TEMPLATE_CONFIG,
@@ -286,53 +179,175 @@ Return ONLY valid JSON matching this CVData shape:
     const atsAnalysis = analyzeCVForATS(polishedCV, { templateSlug });
     const qualityGate = runFinalQualityGate(polishedCV, templateConfig, language);
 
-    const templateRecord = await prisma.template.findUnique({ where: { slug: templateSlug } });
+    const { customer, generatedCv } = await prisma.$transaction(async (tx) => {
+      const customerCode = await generateNextCustomerCode(tx);
+      const orderNumber = `ORD-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`;
 
-    const generatedCv = await prisma.generatedCV.create({
-      data: {
-        customerId: customer.id,
-        orderId: customer.orders[0]?.id || null,
-        templateId: templateRecord?.id || null,
-        title: `${candidateName} — ${targetPos || "Polished CV"}`,
-        templateSlug,
-        language,
-        writingStyle,
-        targetPosition: targetPos,
-        status: "Needs Review",
-        currentVersion: 1,
-        cvDataJson: JSON.stringify(polishedCV),
-        templateConfig: JSON.stringify(templateConfig),
-        qualityGateJson: JSON.stringify(qualityGate),
-        versions: {
-          create: {
-            versionNumber: 1,
-            templateSlug,
-            language,
-            targetPosition: targetPos,
-            cvDataJson: JSON.stringify(polishedCV),
-            templateConfig: JSON.stringify(templateConfig),
-            revisionNotes: `1-Click Polished from ${file.name} (${aiRes.provider}, ${writingStyle})`,
+      const createdCustomer = await tx.customer.create({
+        data: {
+          customerCode,
+          fullName: candidateName,
+          whatsappNumber: polishedCV.personal?.phone || "",
+          email: polishedCV.personal?.email || "",
+          city: polishedCV.personal?.city || "",
+          targetPosition: targetPos,
+          preferredLanguage: language,
+          orderStatus: "AI Generated",
+          orders: {
+            create: {
+              orderNumber,
+              status: "AI Generated",
+              targetPosition: targetPos,
+              language,
+              notes: `Quick-polished from ${file.name}`,
+            },
+          },
+          profile: {
+            create: {
+              fullName: candidateName,
+              headline: polishedCV.personal?.headline || "",
+              phone: polishedCV.personal?.phone || "",
+              email: polishedCV.personal?.email || "",
+              city: polishedCV.personal?.city || "",
+              linkedinUrl: polishedCV.personal?.linkedinUrl || "",
+              portfolioUrl: polishedCV.personal?.portfolioUrl || "",
+              targetPosition: targetPos,
+              preferredLanguage: language,
+              preferredTemplate: templateSlug,
+              writingStyle,
+              existingSummary: polishedCV.summary || "",
+            },
+          },
+          uploadedDocuments: {
+            create: {
+              fileName: file.name,
+              fileType,
+              filePath,
+              fileSize: buffer.length,
+              extractedText: text,
+              status: "extracted",
+            },
           },
         },
-        atsAnalyses: {
-          create: {
-            customerId: customer.id,
-            sourceType: "generated",
-            overallScore: atsAnalysis.overallScore,
-            categoriesJson: JSON.stringify(atsAnalysis.categories),
-            issuesJson: JSON.stringify(atsAnalysis.detectedIssues),
-            recommendations: JSON.stringify(atsAnalysis.recommendations),
-            explanation: atsAnalysis.explanation,
+        include: { orders: true },
+      });
+
+      if (polishedCV.workExperience?.length) {
+        await tx.workExperience.createMany({
+          data: polishedCV.workExperience.map((w, idx) => ({
+            customerId: createdCustomer.id,
+            companyName: w.companyName || "",
+            jobTitle: w.jobTitle || "",
+            employmentType: w.employmentType || "",
+            startDate: w.startDate || "",
+            endDate: w.endDate || "",
+            responsibilities: JSON.stringify(w.bullets || []),
+            sortOrder: idx,
+          })),
+        });
+      }
+      if (polishedCV.education?.length) {
+        await tx.education.createMany({
+          data: polishedCV.education.map((e, idx) => ({
+            customerId: createdCustomer.id,
+            institution: e.institution || "",
+            degree: e.degree || "",
+            major: e.major || "",
+            startDate: e.startDate || "",
+            graduationDate: e.graduationDate || "",
+            gpa: e.gpa || "",
+            sortOrder: idx,
+          })),
+        });
+      }
+      if (polishedCV.certifications?.length) {
+        await tx.certification.createMany({
+          data: polishedCV.certifications.map((c, idx) => ({
+            customerId: createdCustomer.id,
+            name: c.name || "",
+            issuingOrganization: c.issuingOrganization || "",
+            issueDate: c.issueDate || "",
+            sortOrder: idx,
+          })),
+        });
+      }
+      if (polishedCV.skillCategories?.length) {
+        const flatSkills = polishedCV.skillCategories.flatMap((cat) =>
+          (cat.items || []).map((name) => ({ category: cat.category || "Core Skills", name }))
+        );
+        if (flatSkills.length > 0) {
+          await tx.skill.createMany({
+            data: flatSkills.map((s, idx) => ({
+              customerId: createdCustomer.id,
+              category: s.category,
+              name: s.name,
+              sortOrder: idx,
+            })),
+          });
+        }
+      }
+      if (polishedCV.languages?.length) {
+        await tx.language.createMany({
+          data: polishedCV.languages.map((l, idx) => ({
+            customerId: createdCustomer.id,
+            name: l.name,
+            proficiency: l.proficiency,
+            sortOrder: idx,
+          })),
+        });
+      }
+
+      const templateRecord = await tx.template.findUnique({ where: { slug: templateSlug } });
+
+      const createdCv = await tx.generatedCV.create({
+        data: {
+          customerId: createdCustomer.id,
+          orderId: createdCustomer.orders[0]?.id || null,
+          templateId: templateRecord?.id || null,
+          title: `${candidateName} — ${targetPos || "Polished CV"}`,
+          templateSlug,
+          language,
+          writingStyle,
+          targetPosition: targetPos,
+          status: "Needs Review",
+          currentVersion: 1,
+          cvDataJson: JSON.stringify(polishedCV),
+          templateConfig: JSON.stringify(templateConfig),
+          qualityGateJson: JSON.stringify(qualityGate),
+          versions: {
+            create: {
+              versionNumber: 1,
+              templateSlug,
+              language,
+              targetPosition: targetPos,
+              cvDataJson: JSON.stringify(polishedCV),
+              templateConfig: JSON.stringify(templateConfig),
+              revisionNotes: `1-Click Polished from ${file.name} (${aiRes.provider}, ${writingStyle})`,
+            },
+          },
+          atsAnalyses: {
+            create: {
+              customerId: createdCustomer.id,
+              sourceType: "generated",
+              overallScore: atsAnalysis.overallScore,
+              categoriesJson: JSON.stringify(atsAnalysis.categories),
+              issuesJson: JSON.stringify(atsAnalysis.detectedIssues),
+              recommendations: JSON.stringify(atsAnalysis.recommendations),
+              explanation: atsAnalysis.explanation,
+            },
           },
         },
-      },
+      });
+
+      return { customer: createdCustomer, generatedCv: createdCv };
     });
 
     return NextResponse.json({
       customerId: customer.id,
       cvId: generatedCv.id,
-      provider: aiRes.provider,
-      isDemo: aiRes.isDemo,
+      provider: !parsedAI.success ? "demo" : aiRes.provider,
+      isDemo: aiRes.isDemo || !parsedAI.success,
+      fallbackReason: validationFallbackReason || null,
       warning: warning || null,
       nlQuality,
       atsAnalysis,

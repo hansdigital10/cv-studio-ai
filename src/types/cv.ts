@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export const ORDER_STATUSES = [
   "New Order",
   "Waiting for Data",
@@ -237,3 +239,160 @@ export interface QualityGateResult {
   checks: QualityGateCheckItem[];
   checkedAt: string;
 }
+
+const safeStr = z
+  .string()
+  .nullable()
+  .optional()
+  .transform((v) => v ?? "");
+
+const safeStrArray = z
+  .array(safeStr)
+  .nullable()
+  .optional()
+  .transform((v) => v ?? []);
+
+export const CVDataSchema = z.object({
+  personal: z
+    .object({
+      fullName: safeStr,
+      headline: safeStr,
+      phone: safeStr,
+      email: safeStr,
+      city: safeStr,
+      country: safeStr,
+      linkedinUrl: safeStr,
+      portfolioUrl: safeStr,
+      photoUrl: safeStr,
+    })
+    .nullable()
+    .optional()
+    .transform(
+      (v) =>
+        v ?? {
+          fullName: "",
+          headline: "",
+          phone: "",
+          email: "",
+          city: "",
+          country: "",
+          linkedinUrl: "",
+          portfolioUrl: "",
+          photoUrl: "",
+        }
+    ),
+  summary: safeStr,
+  workExperience: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        companyName: safeStr,
+        jobTitle: safeStr,
+        employmentType: safeStr,
+        startDate: safeStr,
+        endDate: safeStr,
+        bullets: safeStrArray,
+        originalBullets: z.array(safeStr).optional(),
+        toolsUsed: safeStr,
+      })
+    )
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+  education: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        institution: safeStr,
+        degree: safeStr,
+        major: safeStr,
+        startDate: safeStr,
+        graduationDate: safeStr,
+        gpa: safeStr,
+        academicProjects: z
+          .array(
+            z.object({
+              title: safeStr,
+              bullets: safeStrArray,
+            })
+          )
+          .nullable()
+          .optional()
+          .transform((v) => v ?? []),
+      })
+    )
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+  certifications: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: safeStr,
+        issuingOrganization: safeStr,
+        issueDate: safeStr,
+        description: safeStr,
+      })
+    )
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+  skillCategories: z
+    .array(
+      z.object({
+        category: safeStr,
+        items: safeStrArray,
+      })
+    )
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+  languages: z
+    .array(
+      z.object({
+        name: safeStr,
+        proficiency: safeStr,
+      })
+    )
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+  projects: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        name: safeStr,
+        role: safeStr,
+        description: safeStr,
+        achievements: safeStr,
+        projectUrl: safeStr,
+      })
+    )
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+  additionalInfo: z
+    .object({
+      organizationExperience: safeStr,
+      awards: safeStr,
+      volunteerExperience: safeStr,
+      otherInfo: safeStr,
+    })
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  sectionTitles: z
+    .object({
+      summary: safeStr,
+      workExperience: safeStr,
+      education: safeStr,
+      certifications: safeStr,
+      skills: safeStr,
+      languages: safeStr,
+      projects: safeStr,
+      portfolio: safeStr,
+    })
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+});

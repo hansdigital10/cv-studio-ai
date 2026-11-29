@@ -45,7 +45,21 @@ export function runFinalQualityGate(
         : `${emptyBulletRoles.length} role(s) have no bullet points.`,
   });
 
-  // 4. Employment Dates
+  // 4. Employment Dates & Company Names
+  const missingCompany = cv.workExperience.filter(
+    (w) => !w.companyName?.trim()
+  );
+  checks.push({
+    id: "company_names",
+    label: "Work Experience Company Names",
+    passed: missingCompany.length === 0,
+    severity: "warning",
+    message:
+      missingCompany.length === 0
+        ? "All roles have a company name."
+        : `${missingCompany.length} role(s) are missing a company name. Please verify and complete.`,
+  });
+
   const missingDates = cv.workExperience.filter(
     (w) => !w.startDate?.trim() || !w.endDate?.trim()
   );

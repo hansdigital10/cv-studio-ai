@@ -156,8 +156,8 @@ export function runNaturalLanguageQualityCheck(
   if (cv.summary) {
     allTexts.push({ location: "Professional Summary", text: cv.summary });
   }
-  cv.workExperience.forEach((exp, idx) => {
-    exp.bullets.forEach((b, bIdx) => {
+  (cv.workExperience ?? []).forEach((exp) => {
+    (exp.bullets ?? []).forEach((b, bIdx) => {
       allTexts.push({
         location: `${exp.companyName} (${exp.jobTitle}) - Bullet ${bIdx + 1}`,
         text: b,
@@ -206,8 +206,8 @@ export function runNaturalLanguageQualityCheck(
 
   // 3. Repetitive bullet starters
   const starterCounts = new Map<string, number>();
-  cv.workExperience.forEach((exp) => {
-    exp.bullets.forEach((b) => {
+  (cv.workExperience ?? []).forEach((exp) => {
+    (exp.bullets ?? []).forEach((b) => {
       const clean = b.trim().toLowerCase();
       for (const starter of REPETITIVE_STARTERS) {
         if (clean.startsWith(starter)) {
@@ -241,13 +241,14 @@ export function runNaturalLanguageQualityCheck(
 
   // 4. Factual accuracy check against original source text (if provided)
   if (originalSourceText && originalSourceText.trim().length > 0) {
-    const origNumbers = new Set(
-      (originalSourceText.match(/\b\d+(?:[.,]\d+)?%?\b/g) || []).map((n) => n.trim())
+    const pctRegex = /(?<!\d)\d+(?:[.,]\d+)?%(?!\w)/g;
+    const origPercentages = new Set(
+      (originalSourceText.match(pctRegex) || []).map((n) => n.trim())
     );
     for (const item of allTexts) {
-      const genNumbers = item.text.match(/\b\d+(?:[.,]\d+)?%\b/g) || [];
-      for (const num of genNumbers) {
-        if (!origNumbers.has(num)) {
+      const genPercentages = item.text.match(pctRegex) || [];
+      for (const num of genPercentages) {
+        if (!origPercentages.has(num.trim())) {
           factualWarnings.push(
             `Potential unverified percentage "${num}" in ${item.location}. Verify this number came from the customer.`
           );

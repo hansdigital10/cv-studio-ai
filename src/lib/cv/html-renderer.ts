@@ -74,21 +74,24 @@ export function renderCVToHTML(
         `;
       }
       case "workExperience": {
-        if (!cv.workExperience || cv.workExperience.length === 0) return "";
-        const itemsHtml = cv.workExperience
+        const workList = cv.workExperience ?? [];
+        if (workList.length === 0) return "";
+        const itemsHtml = workList
           .map((exp) => {
             const roleLabel = exp.employmentType && !exp.jobTitle.toLowerCase().includes(exp.employmentType.toLowerCase())
               ? `${exp.jobTitle} (${exp.employmentType})`
               : exp.jobTitle;
-            const bulletsHtml = exp.bullets
+            const bulletsHtml = (exp.bullets ?? [])
               .filter((b) => b.trim())
               .map((b) => `<li>${esc(b)}</li>`)
               .join("");
+            const headerTitle = [exp.companyName, roleLabel].filter(Boolean).join(" — ");
+            const headerDates = [exp.startDate, exp.endDate].filter(Boolean).join(" – ");
             return `
               <div class="exp-item">
                 <div class="exp-header">
-                  <div class="exp-title">${esc(exp.companyName)} — ${esc(roleLabel)}</div>
-                  <div class="exp-dates">${esc(exp.startDate)} – ${esc(exp.endDate)}</div>
+                  <div class="exp-title">${esc(headerTitle)}</div>
+                  <div class="exp-dates">${esc(headerDates)}</div>
                 </div>
                 ${bulletsHtml ? `<ul class="cv-list">${bulletsHtml}</ul>` : ""}
               </div>
@@ -103,20 +106,21 @@ export function renderCVToHTML(
         `;
       }
       case "education": {
-        if (!cv.education || cv.education.length === 0) return "";
-        const eduHtml = cv.education
+        const eduList = cv.education ?? [];
+        if (eduList.length === 0) return "";
+        const eduHtml = eduList
           .map((edu) => {
             const leftTitle = [edu.institution?.toUpperCase(), edu.degree || edu.major]
               .filter(Boolean)
               .join(" - ");
             const dateStr = [edu.startDate, edu.graduationDate].filter(Boolean).join(" – ");
-            const projectsHtml = (edu.academicProjects || [])
+            const projectsHtml = (edu.academicProjects ?? [])
               .map(
                 (proj) => `
                   <div class="acad-proj">
                     <div class="acad-proj-title">${esc(proj.title)}</div>
                     <ul class="cv-list">
-                      ${proj.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}
+                      ${(proj.bullets ?? []).map((b) => `<li>${esc(b)}</li>`).join("")}
                     </ul>
                   </div>
                 `
@@ -142,8 +146,9 @@ export function renderCVToHTML(
         `;
       }
       case "certifications": {
-        if (!cv.certifications || cv.certifications.length === 0) return "";
-        const certHtml = cv.certifications
+        const certList = cv.certifications ?? [];
+        if (certList.length === 0) return "";
+        const certHtml = certList
           .map((c) => {
             const label = [c.name, c.issuingOrganization].filter(Boolean).join(" — ");
             return `<li>${esc(label)}${c.issueDate ? ` (${esc(c.issueDate)})` : ""}</li>`;
@@ -157,15 +162,17 @@ export function renderCVToHTML(
         `;
       }
       case "skills": {
-        const hasSkills = cv.skillCategories && cv.skillCategories.length > 0;
-        const hasLangs = cv.languages && cv.languages.length > 0;
+        const skillCats = cv.skillCategories ?? [];
+        const langList = cv.languages ?? [];
+        const hasSkills = skillCats.length > 0;
+        const hasLangs = langList.length > 0;
         if (!hasSkills && !hasLangs) return "";
 
-        const categories = [...(cv.skillCategories || [])];
+        const categories = [...skillCats];
         if (hasLangs) {
           categories.push({
             category: titles.languages,
-            items: cv.languages.map((l) => `${l.name} — ${l.proficiency}`),
+            items: langList.map((l) => `${l.name} — ${l.proficiency}`),
           });
         }
 
@@ -173,7 +180,7 @@ export function renderCVToHTML(
           const atsList = categories
             .map(
               (cat) =>
-                `<p class="ats-skill-row"><strong>${esc(cat.category)}:</strong> ${cat.items.map(esc).join(", ")}</p>`
+                `<p class="ats-skill-row"><strong>${esc(cat.category)}:</strong> ${(cat.items ?? []).map(esc).join(", ")}</p>`
             )
             .join("");
           return `
@@ -190,7 +197,7 @@ export function renderCVToHTML(
               <div class="skill-col">
                 <div class="skill-cat-title">${esc(cat.category)}</div>
                 <ul class="cv-list">
-                  ${cat.items.map((item) => `<li>${esc(item)}</li>`).join("")}
+                  ${(cat.items ?? []).map((item) => `<li>${esc(item)}</li>`).join("")}
                 </ul>
               </div>
             `
@@ -205,8 +212,9 @@ export function renderCVToHTML(
         `;
       }
       case "projects": {
-        if (!cv.projects || cv.projects.length === 0) return "";
-        const projHtml = cv.projects
+        const projList = cv.projects ?? [];
+        if (projList.length === 0) return "";
+        const projHtml = projList
           .map(
             (p) => `
               <div class="exp-item">

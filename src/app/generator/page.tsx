@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Sparkles,
@@ -65,6 +65,7 @@ function GeneratorStudioInner() {
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<"edit" | "style" | "quality" | "gate">("edit");
+  const initializedCustomerRef = useRef(false);
 
   useEffect(() => {
     fetch("/api/customers")
@@ -74,9 +75,11 @@ function GeneratorStudioInner() {
   }, []);
 
   useEffect(() => {
+    if (initializedCustomerRef.current) return;
     if (initialCustomerId && customers.length > 0) {
       const c = customers.find((x) => x.id === initialCustomerId);
       if (c) {
+        initializedCustomerRef.current = true;
         setTargetPosition(c.targetPosition || "");
         setTargetIndustry(c.targetIndustry || "");
         setLanguage((c.preferredLanguage as "en" | "id") || "en");
@@ -140,10 +143,17 @@ function GeneratorStudioInner() {
       setCvStatus(data.generatedCv.status);
       setCurrentVersion(data.generatedCv.currentVersion);
 
-      showToast(
-        `CV generated (${data.provider.toUpperCase()} • ${writingStyle})`,
-        "success"
-      );
+      if (data.fallbackReason) {
+        showToast(
+          `CV generated via local fallback: ${data.fallbackReason}`,
+          "info"
+        );
+      } else {
+        showToast(
+          `CV generated (${data.provider.toUpperCase()} • ${writingStyle})`,
+          "success"
+        );
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to generate CV", "error");
     } finally {

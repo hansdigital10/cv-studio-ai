@@ -38,17 +38,43 @@ export async function getAIConfig(): Promise<AIConfig> {
   };
 }
 
-async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 1): Promise<T> {
+const AI_TIMEOUT_MS = 60_000;
+const AI_MAX_OUTPUT_TOKENS = 8192;
+
+function withTimeout<T>(promise: Promise<T>, ms = AI_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`AI request timed out after ${Math.round(ms / 1000)}s`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      return await fn();
+      return await withTimeout(fn(), AI_TIMEOUT_MS);
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
-      const isTransient = msg.includes("503") || msg.includes("429") || msg.includes("UNAVAILABLE");
+      const isTransient =
+        msg.includes("503") ||
+        msg.includes("429") ||
+        msg.includes("UNAVAILABLE") ||
+        msg.includes("timed out");
       if (!isTransient || attempt === maxAttempts) break;
-      await new Promise((r) => setTimeout(r, 1000 * attempt));
+      const backoffMs = 1000 * Math.pow(2, attempt - 1); // 1s, 2s, 4s
+      await new Promise((r) => setTimeout(r, backoffMs));
     }
   }
   throw lastError;
@@ -98,6 +124,7 @@ export async function callAIStructuredJSON<T>(params: {
           config: {
             responseMimeType: "application/json",
             temperature: 0.35,
+            maxOutputTokens: AI_MAX_OUTPUT_TOKENS,
           },
         })
       );
@@ -110,6 +137,7 @@ export async function callAIStructuredJSON<T>(params: {
           model: config.openaiModel,
           response_format: { type: "json_object" },
           temperature: 0.35,
+          max_tokens: AI_MAX_OUTPUT_TOKENS,
           messages: [
             { role: "system", content: params.systemPrompt },
             { role: "user", content: params.userPrompt },
@@ -159,18 +187,14 @@ export async function callAIStructuredJSON<T>(params: {
       },
     });
 
-    // Graceful fallback to deterministic engine on transient capacity/rate-limit spikes (503/429)
-    if (message.includes("503") || message.includes("429") || message.includes("UNAVAILABLE")) {
-      const data = params.fallback();
-      return {
-        data,
-        provider: "demo",
-        model: "deterministic-fallback-v1",
-        isDemo: true,
-        fallbackReason: `${config.provider} temporarily unavailable (503/429); used local engine.`,
-      };
-    }
-
-    throw new Error(`AI provider (${config.provider}) failed: ${message}`);
+    // Graceful fallback to local deterministic engine on any AI failure (503/429, timeout, invalid JSON, etc.)
+    const data = params.fallback();
+    return {
+      data,
+      provider: "demo",
+      model: "deterministic-fallback-v1",
+      isDemo: true,
+      fallbackReason: `${config.provider} fallback (${message.slice(0, 140)}); used local engine.`,
+    };
   }
 }

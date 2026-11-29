@@ -1,24 +1,96 @@
-import puppeteer from "puppeteer-core";
+import puppeteer, { Browser } from "puppeteer-core";
 import { existsSync } from "fs";
 import { readFile } from "fs/promises";
 import path from "path";
 import { CVData, TemplateConfig, TemplateSlug } from "@/types/cv";
 import { renderCVToHTML } from "@/lib/cv/html-renderer";
 
+const PDF_TIMEOUT_MS = 30_000;
+
 function resolveBrowserExecutable(): string {
-  const candidates = [
-    process.env.PUPPETEER_EXECUTABLE_PATH,
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-  ].filter((c): c is string => Boolean(c));
+  const candidates: (string | undefined)[] = [process.env.PUPPETEER_EXECUTABLE_PATH];
+
+  if (process.platform === "win32") {
+    candidates.push(
+      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"
+    );
+  } else if (process.platform === "darwin") {
+    candidates.push(
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium"
+    );
+  } else {
+    candidates.push(
+      "/usr/bin/google-chrome",
+      "/usr/bin/google-chrome-stable",
+      "/usr/bin/chromium",
+      "/usr/bin/chromium-browser",
+      "/snap/bin/chromium"
+    );
+  }
 
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+    if (candidate && existsSync(candidate)) return candidate;
   }
   throw new Error(
-    "No headless browser executable found. Set PUPPETEER_EXECUTABLE_PATH in .env or install Microsoft Edge/Chrome."
+    "No headless browser executable found. Set PUPPETEER_EXECUTABLE_PATH in .env or install Chrome/Chromium/Edge."
   );
+}
+
+let sharedBrowser: Browser | null = null;
+let launchingBrowser: Promise<Browser> | null = null;
+let cleanupRegistered = false;
+
+async function closeSharedBrowser() {
+  if (sharedBrowser) {
+    const b = sharedBrowser;
+    sharedBrowser = null;
+    await b.close().catch(() => {});
+  }
+}
+
+function registerProcessCleanup() {
+  if (cleanupRegistered) return;
+  cleanupRegistered = true;
+  process.once("SIGINT", () => void closeSharedBrowser());
+  process.once("SIGTERM", () => void closeSharedBrowser());
+  process.once("beforeExit", () => void closeSharedBrowser());
+}
+
+async function getSharedBrowser(): Promise<Browser> {
+  if (sharedBrowser && sharedBrowser.connected) {
+    return sharedBrowser;
+  }
+  if (launchingBrowser) {
+    return launchingBrowser;
+  }
+
+  registerProcessCleanup();
+  const executablePath = resolveBrowserExecutable();
+  launchingBrowser = puppeteer
+    .launch({
+      executablePath,
+      headless: true,
+      args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+    })
+    .then((browser) => {
+      sharedBrowser = browser;
+      browser.on("disconnected", () => {
+        if (sharedBrowser === browser) {
+          sharedBrowser = null;
+        }
+      });
+      return browser;
+    })
+    .finally(() => {
+      launchingBrowser = null;
+    });
+
+  return launchingBrowser;
 }
 
 async function resolvePhotoDataUri(photoUrl?: string): Promise<string | undefined> {
@@ -41,26 +113,23 @@ export async function generateCVPdfBuffer(
   templateSlug: TemplateSlug,
   templateConfig?: Partial<TemplateConfig>
 ): Promise<Buffer> {
-  const executablePath = resolveBrowserExecutable();
   const photoDataUri = await resolvePhotoDataUri(cv.personal.photoUrl);
   const html = renderCVToHTML(cv, templateSlug, templateConfig, { photoDataUri });
 
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"],
-  });
+  const browser = await getSharedBrowser();
+  const page = await browser.newPage();
 
   try {
-    const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "load" });
+    page.setDefaultTimeout(PDF_TIMEOUT_MS);
+    await page.setContent(html, { waitUntil: "load", timeout: PDF_TIMEOUT_MS });
     const pdfUint8 = await page.pdf({
       format: "A4",
       printBackground: true,
       preferCSSPageSize: true,
+      timeout: PDF_TIMEOUT_MS,
     });
     return Buffer.from(pdfUint8);
   } finally {
-    await browser.close();
+    await page.close().catch(() => {});
   }
 }

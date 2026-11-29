@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDatabaseSeeded } from "@/lib/seed";
+import { generateNextCustomerCode } from "@/lib/customers/code";
 import { z } from "zod";
 
 const CreateCustomerSchema = z.object({
@@ -69,48 +70,49 @@ export async function POST(req: NextRequest) {
     }
 
     const data = parsed.data;
-    const count = await prisma.customer.count();
-    const customerCode = `CUS-${String(count + 1).padStart(4, "0")}`;
-    const orderNumber = `ORD-${Date.now().toString().slice(-6)}`;
+    const customer = await prisma.$transaction(async (tx) => {
+      const customerCode = await generateNextCustomerCode(tx);
+      const orderNumber = `ORD-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`;
 
-    const customer = await prisma.customer.create({
-      data: {
-        customerCode,
-        fullName: data.fullName,
-        whatsappNumber: data.whatsappNumber || "",
-        email: data.email || "",
-        city: data.city || "",
-        targetPosition: data.targetPosition || "",
-        targetIndustry: data.targetIndustry || "",
-        preferredLanguage: data.preferredLanguage,
-        orderStatus: data.orderStatus,
-        notes: data.notes || "",
-        orders: {
-          create: {
-            orderNumber,
-            status: data.orderStatus,
-            targetPosition: data.targetPosition || "",
-            targetIndustry: data.targetIndustry || "",
-            language: data.preferredLanguage,
-            notes: data.notes || "",
+      return tx.customer.create({
+        data: {
+          customerCode,
+          fullName: data.fullName,
+          whatsappNumber: data.whatsappNumber || "",
+          email: data.email || "",
+          city: data.city || "",
+          targetPosition: data.targetPosition || "",
+          targetIndustry: data.targetIndustry || "",
+          preferredLanguage: data.preferredLanguage,
+          orderStatus: data.orderStatus,
+          notes: data.notes || "",
+          orders: {
+            create: {
+              orderNumber,
+              status: data.orderStatus,
+              targetPosition: data.targetPosition || "",
+              targetIndustry: data.targetIndustry || "",
+              language: data.preferredLanguage,
+              notes: data.notes || "",
+            },
+          },
+          profile: {
+            create: {
+              fullName: data.fullName,
+              phone: data.whatsappNumber || "",
+              email: data.email || "",
+              city: data.city || "",
+              targetPosition: data.targetPosition || "",
+              targetIndustry: data.targetIndustry || "",
+              preferredLanguage: data.preferredLanguage,
+            },
           },
         },
-        profile: {
-          create: {
-            fullName: data.fullName,
-            phone: data.whatsappNumber || "",
-            email: data.email || "",
-            city: data.city || "",
-            targetPosition: data.targetPosition || "",
-            targetIndustry: data.targetIndustry || "",
-            preferredLanguage: data.preferredLanguage,
-          },
+        include: {
+          orders: true,
+          profile: true,
         },
-      },
-      include: {
-        orders: true,
-        profile: true,
-      },
+      });
     });
 
     return NextResponse.json({ customer }, { status: 201 });
